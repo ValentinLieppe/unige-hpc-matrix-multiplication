@@ -1,0 +1,35 @@
+# Compiled C / CUDA binaries & output dumps
+bin/
+*.o
+*.out
+*.exe
+matrixmult
+matrixmultopenmp
+sequential-code
+codeCUDA*
+mat-res*.txt
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# LaTeX build artifacts (keep final PDF report tracked)
+*.aux
+*.bbl
+*.blg
+*.fdb_latexmk
+*.fls
+*.lof
+*.log
+*.lot
+*.out
+*.synctex.gz
+*.toc
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

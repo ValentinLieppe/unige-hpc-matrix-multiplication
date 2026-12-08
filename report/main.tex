@@ -1,0 +1,1925 @@
+\documentclass[12pt, openany]{report}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[a4paper,left=2cm,right=2cm,top=2cm,bottom=2cm]{geometry}
+\usepackage{libertine}
+\usepackage[pdftex]{graphicx}
+\graphicspath{{figures/}}
+\usepackage[bottom]{footmisc}
+\usepackage{caption}
+\usepackage{amsmath}
+\usepackage{dirtree}
+\usepackage{varwidth}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage{titlesec}
+\usepackage{etoolbox}
+\usepackage{tcolorbox}
+\tcbuselibrary{listings, skins}
+\usepackage{lmodern}
+\usepackage{siunitx}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.17}
+\usepackage{caption}
+\usepackage{float}
+\usepackage{hyperref}
+
+\makeatletter
+\renewcommand{\tableofcontents}{%
+  \section*{\raggedright\huge\bfseries \contentsname}%
+  \@starttoc{toc}%
+}
+\makeatother
+
+\titleformat{\chapter}[block]{\normalfont\huge\bfseries}{\thechapter}{1em}{}
+
+\lstset{
+  language=C,
+  basicstyle=\ttfamily\small,
+  keywordstyle=\color{blue},
+  commentstyle=\color{gray},
+  stringstyle=\color{red},
+  numbers=left,
+  numberstyle=\tiny,
+  stepnumber=1,
+  numbersep=5pt,
+  frame=single,
+  breaklines=true
+}
+
+\setlength{\skip\footins}{1.2em}
+\setlength{\parindent}{0cm}
+\setlength{\parskip}{1ex plus 0.5ex minus 0.2ex}
+\newcommand{\hsp}{\hspace{20pt}}
+\newcommand{\HRule}{\rule{\linewidth}{0.5mm}}
+
+\begin{document}
+\NoAutoSpacing
+\begin{titlepage}
+  \begin{center}
+
+    \begin{figure}[h]
+        \centering
+        \begin{minipage}{.5\textwidth}
+            \includegraphics[height=4.5cm]{unige_logo.png}
+        \end{minipage}%
+        \begin{minipage}{.5\textwidth}
+            \begin{flushright}
+            {\Large
+            Valentin LIEPPE\\
+            Matr. n. 9259351\\
+            }
+            \end{flushright}
+        \end{minipage}
+    \end{figure}
+
+    \vspace{3cm}
+    
+    \HRule \\[0.4cm]
+    { \huge \bfseries HIGH PERFORMANCE PROGRAMMING \\[0.4cm]}
+    { \Large Project Report – Parallelization of Matrix Multiplication with OpenMP and CUDA \\[0.4cm]}
+
+    \HRule \\
+
+    \vfill
+    \raggedleft \emph{Course instructor:} Daniele D'AGOSTINO  \\
+
+  \end{center}
+\end{titlepage}
+
+
+\chapter*{Acknowledgements}
+\pagenumbering{gobble}
+I would like to thank Mr. Daniele D’AGOSTINO for introducing me to the architecture and functioning of CPUs and GPUs, and for teaching us the principles of parallelization with OpenMP and CUDA, which made this report possible.
+
+\newpage
+
+\tableofcontents
+
+\chapter*{Introduction}
+
+\addcontentsline{toc}{chapter}{Introduction}
+\pagenumbering{arabic}
+\setcounter{page}{1}
+
+The goal of this project is to accelerate the process of multiplying two matrices. We start from a naive sequential algorithm with a complexity of $O(n^3)$.
+
+\vspace{5mm}
+
+This report is structured as follows: we first analyze the sequential code and determine the hostpots we will parallelize, then present the OpenMP implementation - which parallelizes the work across the CPU cores - and its performance measurements, and finally we will see the CUDA implementation - which parallelizes the work across the GPU cores - and its results.
+
+
+
+
+
+
+
+\chapter{Single-Core Performance}
+
+Before attempting to parallelize or accelerate anything, it is necessary to determine how long the program takes to execute on a single core.
+
+Moreover, appropriate vectorization can significantly reduce the execution time of a sequential program.
+For a fair comparison, it is preferable to take as a reference the best possible sequential execution time.
+
+On computers equipped with an Intel processor, the proprietary \texttt{icc} compiler provides particularly optimized and efficient execution options.
+
+\section{Best Execution Command}
+
+We begin by determining which of these execution flags most effectively accelerate our program.
+
+\vspace{3mm}
+
+The flags tested are \texttt{-O0}, \texttt{-O1}, \texttt{-O2}, \texttt{-O3}, \texttt{-O2 -xHost}, and \texttt{-O3 -xHost}.
+
+To do so, we compile \texttt{matrixmult.c} (with $n=2000$) several times using \texttt{icc} and these different flags, then analyze the resulting executables using Intel Advisor.
+
+\vspace{5mm}
+
+We then rank the execution times to determine which configuration is the most efficient:
+
+\vspace{1cm}
+
+\begin{itemize}
+    \item \texttt{-O0}: 16.65 s
+    \item \texttt{-O1}: 4.24 s
+    \item \texttt{-O2}: 4.08 s
+    \item \texttt{-O3}: 1.32 s
+    \item \texttt{-O2 -xHost}: 1.90 s
+    \item \texttt{-O3 -xHost}: 0.48 s
+\end{itemize}
+
+\vfill
+
+Without any doubt, the most efficient combination of flags is \texttt{-O3 -xHost}.
+
+\vspace{5mm}
+
+We will therefore use this configuration for every multicore execution in the remainder of this report.
+
+\section{Reference Execution Times}
+
+We found that the best sequential execution time is obtained by compiling \texttt{matrixmult.c} with:
+
+\begin{verbatim}
+icc -O3 -xHost matrixmult.c -o matrixmult
+\end{verbatim}
+
+We now measure execution times for given values of $n$. These same values will later be used to measure the execution times of the parallelized versions.
+
+\vspace{3mm}
+
+Measuring the execution time of the sequential code on a single core provides a reference point against which the parallel implementations can be compared.
+
+The chosen values of $n$ are: 2048, 4096, 8192, and 16384.
+
+\vspace{3mm}
+
+Execution times are once again measured using Intel Advisor.
+
+\vspace{5mm}
+
+\begin{table}[h]
+\centering
+\begin{tabular}{|c|c|}
+\hline
+\textbf{$n$} & \textbf{Total execution time (s)} \\
+\hline
+2048  & 0.68 \\
+4096  & 4.55 \\
+8192  & 34.88 \\
+16384 & 302.50 \\
+\hline
+\end{tabular}
+\caption{Sequential execution times}
+\label{tab:sequential_times}
+\end{table}
+
+\section{Hotspots Identification}
+
+In Intel Advisor, we enable a customized analysis with the following parameters:
+\begin{itemize}
+    \item Survey
+    \item Characterization
+    \begin{itemize}
+        \item Trip Counts
+        \item FLOP
+    \end{itemize}
+\end{itemize}
+
+After launching a new analysis for $n = 8192$ — whose execution time is long enough to clearly identify hotspots — we obtain the following roofline model:
+
+\vspace{3mm}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=1\textwidth]{roofline.jpg}
+    \caption{Roofline analysis for $n = 8192$}
+    \label{fig:roofline}
+\end{figure}
+
+The three points shown correspond to the three code regions containing loops: matrix initialization, matrix multiplication, and finally the traversal of matrix $C$ to save its values into a text file.
+
+\vspace{5mm}
+
+Two of these points appear in yellow, indicating that they are not the most significant hotspots.
+
+The third point appears in red, indicating a substantial hotspot which—unsurprisingly—corresponds to the three nested loops of the matrix multiplication (a modified execution of the program measuring the execution time of each hotspot confirms this observation).
+
+\vspace{3mm}
+
+\begin{figure}[h]
+    \centering
+    \includegraphics[width=1\textwidth]{roofline2.jpg}
+    \caption{Main hotspot}
+    \label{fig:roofline}
+\end{figure}
+
+\vspace{5mm}
+
+Out of the total execution time of 35.58 seconds, this hotspot accounts for 25.8 seconds, hence 73\% of the total execution time.
+
+Furthermore, it is located on the L2 Bandwith line, which already suggests excellent vectorization.
+
+
+\vspace{5mm}
+
+This report will therefore focus on the parallelization of this hotspot consisting of three nested loops.
+
+\chapter{Parallelization Using OpenMP}
+Before introducing GPU-based parallelization with CUDA, we first explored a shared-memory parallel approach using OpenMP. OpenMP is a high-level API designed for parallel programming on multicore CPUs and allows incremental parallelization of existing sequential code through compiler directives.
+
+\vspace{5mm}
+
+So as mentionned in the previous chapter, we're focusing on the parallelization of these three nested loops, that are already in the IKJ order (ideal for better vectorization):
+
+\vspace{5mm}
+
+\begin{lstlisting}[language=C]
+for (i=0; i<n; ++i)
+    for (k=0; k<n; k++)
+        for (j=0; j<n; ++j)
+            c[i][j] += a[i][k]*b[k][j];
+\end{lstlisting}
+
+\vspace{5mm}
+
+In this structure, each iteration of the outer loop over index $i$ computes one full row of the output matrix $C$. Since different rows of $C$ are independent, this loop is a good candidate for parallelization.
+
+We therefore parallelize the outermost loop using the OpenMP \texttt{parallel for} directive.
+
+\section{OpenMP Implementation}
+
+The OpenMP parallelization is achieved with the following directive:
+
+\vspace{5mm}
+
+\begin{lstlisting}[language=C]
+#pragma omp parallel for private(i,j,k) schedule(static) shared(a,b,c)
+\end{lstlisting}
+
+\vspace{5Mm}
+
+This directive instructs the compiler to distribute the iterations of the loop over $i$ among the available threads.
+
+\begin{itemize}
+
+\item The loop index variables \texttt{i}, \texttt{j}, and \texttt{k} are declared as \texttt{private} to ensure that each thread uses its own local copies, as they will all try to modify different cells at the same time.
+
+\item The matrices \texttt{a}, \texttt{b}, and \texttt{c} on the contrary are declared as \texttt{shared}, since all threads need access to the same data.
+
+\item And as the task is the same for every threads, we can use schedule(static) to balance well the work between the threads.
+
+\end{itemize}
+Each thread computes a distinct subset of rows of matrix $C$, which avoids race conditions because no two threads write to the same memory locations.
+
+\vspace{5mm}
+ 
+Matrix initialization and result output are performed sequentially. These parts don't really need to be parallelized, as their execution time is negligible compared to the matrix multiplication itself.
+
+\vspace{3mm}
+
+We can parallelize the initialization with the same pragma though:
+
+\vspace{5mm}
+
+\begin{lstlisting}[language=C]
+#paragma omp parallel for private(i,j) shared(a,b,c) schedule(static)
+\end{lstlisting}
+
+\subsection{Execution Time Measurement}
+Execution time is measured using the OpenMP function \texttt{omp\_get\_wtime()}, which provides a wall-clock timer suitable for parallel regions:
+
+\vspace{5mm}
+
+\begin{lstlisting}[language=C]
+double time1 = omp_get_wtime();
+...
+double time2 = omp_get_wtime() - time1;
+\end{lstlisting}
+
+\vspace{5mm}
+
+This measurement includes the whole program, i.e. matrix initialization, matrix multiplication, and file output.
+
+\vspace{5mm}
+
+Now that the code is ready we can measure the execution time. We will measure it with the same values of n as the one we measured sequential time with.
+
+\vspace{3mm}
+
+The program has been compiled with:
+
+\begin{verbatim}
+icc -O3 -xHost -qopenmp matrixmultopenmp.c -o matrixmultopenmp
+\end{verbatim}
+
+\begin{table}[h]
+\centering
+\begin{tabular}{|c|c|c|c|}
+\hline
+\textbf{$n$} & \textbf{Total execution time (s)} \\
+\hline
+2048  & 0.21 \\
+4096  & 0.80 \\
+8192  & 4.58 \\
+16384 & 60.78 \\
+\hline
+\end{tabular}
+\caption{Time measurement of code parallelized with OpenMP}
+\label{tab:sequential_times}
+\end{table}
+
+\vspace{5mm}
+
+These measurements were performed without explicitly setting the number of threads: by default, OpenMP uses the maximum number of available cores.
+
+\vspace{3mm}
+
+We can check the number of cores on our machine using the following command in the terminal:
+
+\begin{verbatim}
+nproc
+\end{verbatim}
+
+In our environment, this command returns 24, so the maximum number of threads is 24.
+
+\vspace{3mm}
+
+To set a specific number N of threads for OpenMP, we can use:
+
+\begin{verbatim}
+export OMP_NUM_THREADS=N
+\end{verbatim}
+
+We will now vary the number of threads and measure the execution time for each configuration.  
+
+\vspace{3mm}
+
+The measurements will be performed for the following number of threads: 1, 2, 4, 8, 16, and 24.
+
+\begin{table}[h]
+\centering
+\begin{tabular}{|c|c|c|c|c|c|c|}
+\hline
+\textbf{$n$} & 1 core & 2 cores & 4 cores & 8 cores & 16 cores & 24 cores \\
+\hline
+2048  & 0.68 & 0.39 & 0.34 & 0.26 & 0.24 & 0.21 \\
+4096  & 4.55 & 2.15 & 1.34 & 0.86 & 0.82 & 0.80 \\
+8192  & 34.88 & 17.19 & 9.53 & 5.85 & 5.26 & 4.58 \\
+16384 & 302.50 & 172.99 & 127.49 & 73.20 & 65.83 & 60.78 \\
+\hline
+\end{tabular}
+\caption{Execution time with OpenMP depending on the number of cores}
+\label{tab:sequential_times}
+\end{table}
+
+
+\section{Speedup}
+
+Now that we have both the execution times for the sequential code and for the OpenMP implementation, we can compute the speedup.
+
+The speedup is calculated using the formula:
+
+\[
+S = \frac{T(1)}{T(p)}
+\]
+
+where $T(1)$ is the execution time on a single core (sequential time) and $T(p)$ is the execution time using $p$ cores.
+
+\vspace{3mm}
+
+For example, for $n = 16384$ and $p = 24$ (the maximum number of cores), the speedup is:
+
+\[
+S = \frac{302.50}{60.78} \approx 4.98
+\]
+
+\vspace{5mm}
+
+The following graph shows the speedup as a function of the number of cores used (we tried 1, 2, 4, 8, 16 and 24) for $n$ fixed at 16384:
+
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+    width=0.5\textwidth,
+    height=5cm,
+    xlabel={Number of cores},
+    ylabel={Speedup},
+    xtick={1,2,4,8,16,24},
+    ymin=0,
+    grid=both,
+    legend pos=north west
+]
+
+\addplot[
+    mark=o,
+    thick
+] coordinates {
+    (1,1.00)
+    (2,1.75)
+    (4,2.37)
+    (8,4.13)
+    (16,4.59)
+    (24,4.98)
+};
+\end{axis}
+\end{tikzpicture}
+\caption{OpenMP speedup relative to single-core execution for $n=16384$}
+\label{fig:openmp_speedup}
+\end{figure}
+
+\subsection{Results analysis}
+
+The OpenMP implementation allows a significant reduction in execution time compared to the purely sequential version, but the achieved speedup remains limited. Even with 24 cores, the maximum gain is only about 5×, far below the number of available cores. Looking at the speedup curve, it is clear that it is far from linear, and adding more cores would not significantly increase the speedup, which seems to reach a plateau.
+
+\vspace{3mm}
+
+This limitation can be explained by several factors: the sequential portion of the code (matrix initialization and result writing) and the memory bandwidth, which becomes a bottleneck when multiple threads access data simultaneously.
+
+\vspace{3mm}
+
+Moreover, the automatic vectorization provided by the \texttt{-xHost} flag of ICC makes the sequential code already very efficient. Consequently, parallelization via OpenMP does not provide a gain proportional to the number of cores, and overly aggressive parallelism could even hinder vectorization.
+
+\vspace{5mm}
+
+Even when considering only the sequential execution time, we can see the impact of compiler optimizations such as the \texttt{-O3} and \texttt{-xHost} flags. As we will discuss in Section \ref{sec:colab}, we had to re-measure the sequential execution time using \texttt{gcc} after changing the environment to Google Colaboratory. Without \texttt{-xHost} and ICC, the execution times are significantly longer — roughly 11 times slower for $n = 16384$. This highlights how highly optimized CPU code can already be very efficient, further limiting the relative gain achievable through OpenMP parallelization.
+
+\vspace{5mm}
+
+Finally, the task \texttt{c[i][j] += a[i][k]*b[k][j]} is not very arithmetic-intensive: each operation requires only one multiplication and one addition, which is far below the maximum capabilities of a modern CPU core. Therefore, even when using all available cores, the CPU cannot be fully utilized, and the speedup remains limited by memory bandwidth and the sequential portion of the code.
+
+\vspace{5mm}
+
+In contrast, implementing matrix multiplication on a GPU appears much more promising. GPU cores are individually less powerful than CPU cores, but this type of repetitive and massively parallel task perfectly matches their architecture. Furthermore, the number of available cores on a GPU is often much higher than on a CPU, allowing a very large number of operations to be executed simultaneously and achieving much higher acceleration, particularly in our case where we are working with large matrices.
+
+
+
+
+\chapter{Parallelization Using CUDA}
+
+We will now attempt to parallelize the matrix computation using CUDA. We should noticea significant improvement in execution time, since CUDA is specifically designed and optimized for applications involving matrix computations.
+
+\vspace{5mm}
+
+We therefore expect a speedup greater than the one achieved with OpenMP.
+
+\section{Sequential Execution Time Measurement}
+\label{sec:colab}
+
+The previously sequential code used as a reference for comparison remains unchanged.
+
+However, I had to change the execution environment in order to test the different CUDA codes presented in this chapter: the experiments were conducted on the free version of Google Colaboratory, which provides access to an NVIDIA Tesla T4 GPU\footnote{CUDA is only available on NVIDIA GPUs, and our previous environment didn't have them}. My Google Colab notebook containing the CUDA codes we will explore in this chapter are available at the following link :
+\href{https://drive.google.com/file/d/1A0_164cChIZEesNurKpwl6yfPDdpWWAH/view?usp=sharing}{https://drive.google.com/file/d/1A0\_164cChIZEesNurKpwl6yfPDdpWWAH/view}
+
+The previous sequential execution times were measured on a machine equipped with Intel processor (12th Gen Intel(R) Core(TM) i9-12900K) using \texttt{icc} with the flags \texttt{-O3 -xHost}.
+
+For a fairer comparison, we measure again the execution times of the sequential code in this new environment. Google Colaboratory provides an \texttt{Intel(R) Xeon(R) CPU @ 2.20GHz}, but \texttt{icc} is not installed. We therefore use \texttt{gcc}, which is slightly slower and does not support the \texttt{-xHost} flag.
+
+\vspace{5mm}
+
+The only modifications made to this code compared to the version provided on AulaWeb are the addition of the \texttt{time\_diff} function:
+
+\vspace{5mm}
+
+\begin{lstlisting}[language=C]
+float time_diff(struct timeval *start, struct timeval *end) {
+    return (end->tv_sec - start->tv_sec) + 1e-6 * (end->tv_usec - start->tv_usec);
+}
+\end{lstlisting}
+
+\vspace{5mm}
+
+as well as the following lines at the beginning of the \texttt{main} function:
+
+\vspace{5mm}
+
+\begin{lstlisting}
+struct timeval start, stop;
+gettimeofday(&start, NULL);
+\end{lstlisting}
+
+\vspace{5mm}
+
+and the following lines at the end of the \texttt{main} function:
+
+\vspace{5mm}
+\begin{lstlisting}[language=C]
+gettimeofday(&stop, NULL);
+printf("Time spent in total : %0.8f ms\n", time_diff(&start, &stop)*1000);
+\end{lstlisting}
+
+\vspace{5mm}
+
+All these additions serve the sole purpose of printing the total execution time at the end of the program.
+
+Similar timing instructions were added before and after each of the three main parts of the code (matrix initialization, matrix multiplication, and result output to a file). The full code used for these measurements can be found in the Google Colab notebook or in Appendix \ref{chap:annexeAbis}.
+
+\vspace{3mm}
+
+Note that the loops responsible for matrix initialization and file output are not parallelized in this report. Their execution time is therefore fixed and will also be present in the CUDA programs execution time. Only the three nested loops corresponding to the matrix multiplication itself are parallelized.
+
+We test the following values of $n$, which will also be used for the CUDA versions: $2048$, $4096$, $8192$, and $16384$.
+
+The code is compiled on Google Colab with:
+\begin{verbatim}
+!gcc -O3 sequential-code.c -o sequential-code
+\end{verbatim}
+
+and executed with:
+\begin{verbatim}
+!/content/sequential-code
+\end{verbatim}
+
+\begin{table}[H]
+\centering
+\begin{tabular}{|c|c|c|c|}
+\hline
+\textbf{$n$} & \textbf{Total execution time (ms)} & \textbf{Parallelizable time (ms)} & \textbf{Parallelizable proportion} \\
+\hline
+2048  & 5687.3 & 5295.2 & 93.1\% \\
+4096  & 45918.1 & 45429.5 & 99.3\% \\
+8192  & 409104.4 & 408181.3 & 99.8\% \\
+16384 & 3229828.0 & 3226080.3 & 99.9\% \\
+\hline
+\end{tabular}
+\caption{Sequential execution times and proportion of parallelizable code}
+\label{tab:sequential_times}
+\end{table}
+
+\vspace{5mm}
+
+We observe that the execution time is multiplied by approximately 8 when $n$ is multiplied by 2.
+
+This behavior is expected, since the matrix multiplication relies on three nested loops, each iterating from $0$ to $n-1$. Each loop therefore performs $n$ iterations, and each iteration has a constant execution cost.
+
+As a result, the overall computational complexity of the algorithm is $O(n^3)$, as previously mentioned.
+
+If the total execution time for $n^3$ iterations is denoted by $t$, then increasing the matrix size to $2n$ leads to:
+\[
+(2n)^3 = 2^3 n^3 = 8 n^3
+\]
+
+The execution time therefore becomes approximately $8t$.
+
+\vspace{5mm}
+
+This explains the observed scaling behavior.
+
+\section{A first CUDA Parallelization}
+
+Our goal will be to parallelize the three nested loops in the reference program:
+
+\vspace{5mm}
+
+\begin{lstlisting}[language=C]
+for (i=0; i<n; ++i)
+        for (k=0; k<n; k++)
+            for (j=0; j<n; ++j)
+                c[i][j] += a[i][k]*b[k][j];
+\end{lstlisting}
+
+\vspace{5mm}
+
+In this sequential version, the elements of the output matrix $C$ are computed one after another, in a strictly sequential manner.
+
+A natural and straightforward idea to parallelize this computation is to assign one thread to each element of matrix $C$. Each thread is then responsible for computing a single entry, allowing all matrix elements to be computed simultaneously.
+
+This parallelization strategy is particularly well suited to GPU architectures, where a very large number of threads can be executed in parallel.
+
+\vspace{3mm}
+
+This is exactly the approach we will explore in this section.
+
+\subsection*{Making the CUDA kernel}
+To begin with, our CUDA kernel only needs access to the three matrices involved in the multiplication.
+
+\vspace{3mm}
+
+We only consider square matrices, and there is no need to pass their dimension $n$ as a parameter, since $n$ is defined at the beginning of the code as a preprocessor directive.
+
+\vspace{5mm}
+
+\begin{lstlisting}[language=C]
+__global__ void MatrixMult(double* a, double* b, double* c)
+\end{lstlisting}
+
+\vspace{5mm}
+
+Note that the matrices are passed as linear (one-dimensional) memory arrays rather than as \texttt{double**} (two-dimensional arrays). This choice avoids multiple memory allocations and allows the matrices to be allocated using a single \texttt{cudaMalloc} call.
+
+\vspace{3mm}
+
+Access to the element $A_{i,j}$ - for example - is therefore no longer performed using \texttt{a[i][j]}, but through \texttt{a[i*M + j]}, where $M$ corresponds to the number of columns of $A$. Since we only consider square matrices of size $n \times n$ in this work, the access pattern simplifies to \texttt{a[i*n + j]}.
+
+\vspace{5mm}
+
+Our goal is to assign each element of the output matrix $C$ to a unique thread.
+
+To achieve this, we compute the unique thread indices as follows:
+
+\vspace{3mm}
+
+\begin{lstlisting}[language=C]
+int i = blockIdx.x * blockDim.x + threadIdx.x;
+int j = blockIdx.y * blockDim.y + threadIdx.y;
+\end{lstlisting}
+
+\vspace{5mm}
+
+This will allows us to eliminate the two outer loops
+\texttt{for (i = 0; i < n; ++i)} and \texttt{for (j = 0; j < n; ++j)} that were present in the sequential implementation.
+
+\vspace{5mm}
+
+The kernel code must still include a loop
+\texttt{for (k = 0; k < n; ++k)} in order to perform the summation involved in matrix multiplication, whose formula is recalled below:
+
+\[
+c_{ij} = \sum_{k=1}^{n} a_{ik} \, b_{kj}
+\]
+
+\vspace{5mm}
+
+Let's now see how to adapt the code once we no longer need the loops over $i$ and $j$.
+
+\vspace{5mm}
+
+First, before performing any computation, we must ensure that both indices $i$ and $j$ are less than $n$ to respect the original bounds $0 \leq i < n$ and $0 \leq j < n$, and to avoid accessing elements outside the limits of matrix $C$.
+
+\vspace{3mm}
+
+We do this with the simple condition:
+
+\vspace{5mm}
+
+\begin{lstlisting}[language=C]
+if (i < n && j < n)
+\end{lstlisting}
+
+\vspace{5mm}
+
+We can now proceed to compute $C_{i,j}$.
+
+\vspace{5mm}
+
+Rather than incrementing $C_{i,j}$ at each iteration of the loop over $k$, we increment a temporary variable \texttt{sum} and update $C_{i,j}$ only once \texttt{sum} has been fully computed. This reduces the number of memory accesses.
+
+\vspace{5mm}
+
+As discussed earlier, accessing elements in 1D-stored matrices is slightly different:
+\begin{itemize}
+    \item $c_{ij}$ is accessed with \texttt{c[i*n + j]}
+    \item $a_{ik}$ is accessed with \texttt{a[i*n + k]}
+    \item $b_{kj}$ is accessed with \texttt{b[k*n + j]}
+\end{itemize}
+
+\vspace{10mm}
+
+The complete kernel code is therefore:
+
+\vspace{5mm}
+
+\begin{lstlisting}[language=C]
+__global__ void MatrixMult(double* a, double* b, double* c)
+{
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    int j = blockIdx.y * blockDim.y + threadIdx.y;
+
+    if (i < n && j < n) {
+        double sum = 0.0;
+        for (int k = 0; k < n; k++) {
+            sum += a[i*n + k] * b[k*n + j];
+        }
+        c[i*n + j] = sum;
+    }
+}
+\end{lstlisting}
+
+\newpage
+
+Before testing this code and discussing its performance, we need to adapt the CPU-side (host) code. This includes allocating the matrices, copying their contents to the GPU global memory, launching the kernel we just presented, and copying the result back to the host.
+
+Indeed, since CPU and GPU memory are distinct, the matrices must be copied to the GPU global memory. 
+
+\vspace{5mm}
+
+First, we declare the device pointers and allocate space on the GPU:
+
+\vspace{3mm}
+
+\begin{lstlisting}[language=C]
+double *dev_a, *dev_b, *dev_c;
+
+cudaMalloc((void**)&dev_a, n * n * sizeof(double));
+cudaMalloc((void**)&dev_b, n * n * sizeof(double));
+cudaMalloc((void**)&dev_c, n * n * sizeof(double));
+\end{lstlisting}
+
+\vspace{5mm}
+
+Then we copy the contents of matrices $A$ and $B$ to the GPU memory we just allocated using \texttt{cudaMemcpy} (there is no need to copy $C$ since its elements will be fully computed by the kernel):
+
+\vspace{3mm}
+
+\begin{lstlisting}[language=C]
+cudaMemcpy(dev_a, a, n*n*sizeof(double), cudaMemcpyHostToDevice);
+cudaMemcpy(dev_b, b, n*n*sizeof(double), cudaMemcpyHostToDevice);
+\end{lstlisting}
+
+\vspace{5mm}
+
+Before launching our kernel, we define the block size and the number of blocks to use:
+
+\vspace{3mm}
+
+\begin{lstlisting}[language=C]
+dim3 threads(8, 8); 
+dim3 blocks((n + threads.x - 1) / threads.x, (n + threads.y - 1) / threads.y);
+\end{lstlisting}
+
+\vspace{5mm}
+
+Here, the blocks are set to a size of $8 \times 8$, and the formula in the second line calculates the total number of blocks needed based on the matrix size.
+
+Once all variables are defined, we can replace the three nested loops with a simple call to the \texttt{MatrixMult} kernel using the proper CUDA syntax:
+
+\vspace{3mm}
+
+\begin{lstlisting}[language=C]
+MatrixMult<<<blocks, threads>>>(dev_a, dev_b, dev_c);
+\end{lstlisting}
+
+\vspace{5mm}
+
+To retrieve the result, we use \texttt{cudaMemcpy} again, this time from the GPU back to the CPU:
+
+\vspace{3mm}
+
+\begin{lstlisting}[language=C]
+cudaMemcpy(c, dev_c, n*n*sizeof(double), cudaMemcpyDeviceToHost);
+\end{lstlisting}
+
+\vspace{5mm}
+
+Finally, we free the memory allocated on the GPU for the three matrices:
+
+\vspace{3mm}
+
+\begin{lstlisting}[language=C]
+cudaFree(dev_a);
+cudaFree(dev_b);
+cudaFree(dev_c);
+\end{lstlisting}
+
+\vspace{5mm}
+
+The complete code for this first CUDA-based parallelization can be found in Appendix \ref{chap:annexeC}.
+
+
+
+It should be noted that the choice of block dimensions also affects the execution time.
+
+\vspace{3mm}
+
+In Colab, using the following code, we can obtain the following hardware characteristics:
+
+\vspace{5mm}
+
+\begin{minipage}{.5\textwidth}
+    \includegraphics[height=7cm]{info_t4.png}
+\end{minipage}%
+
+\vspace{5mm}
+
+
+Since our matrices are square, we favor 'square' blocks (same dimension in x and y).
+
+\vspace{3mm}
+
+According to the information displayed hardware characteristics, a single block can support up to 1024 threads.  
+
+\vspace{3mm}
+
+
+We can therefore use blocks up to 32x32.
+
+\vspace{5mm}
+
+The maximum number of threads per SM is also 1024: thus, if we choose blocks of size (32x32), we will have one block per SM at a time; with blocks of (16x16), we can have 4 blocks per SM simultaneously; and with blocks of (8x8), up to 16 blocks per SM at the same time.
+
+\vspace{3mm}
+
+It is unnecessary to consider other block sizes outside of these three choices, since the warp size is 32. By using multiples of 32 (8x8 = 64 threads, 16x16 = 256 threads, and 32x32 = 1024), we ensure that all warps are fully utilized.
+
+\vspace{5mm}
+
+After some testing, 8x8 blocks proved to be the fastest. For example, here are the execution times for $n$ fixed at 8192:
+
+\vspace{5mm}
+
+The compilation of the CUDA code for the different block sizes was done on Google Colab using:
+
+\begin{verbatim}
+!nvcc -O3 -arch=sm_75 codeCUDA.cu -o codeCUDA
+\end{verbatim}
+
+\begin{table}[h]
+\centering
+\begin{tabular}{|c|c|c|c|}
+\hline
+\textbf{Block dimension} & \textbf{Total execution time (ms)} \\
+\hline
+8x8  & 9497.8 \\
+16x16  & 12827.5 \\
+32x32  & 15892.9 \\
+\hline
+\end{tabular}
+\caption{Execution time depending on block sizes}
+\label{tab:sequential_times}
+\end{table}
+
+
+(Note: the observation is the same regardless of $n$: 8x8 blocks are always the most efficient, followed by 16x16 and then 32x32.)
+
+\vspace{5mm}
+
+We therefore use 8x8 blocks for this first version of the code.
+
+\section{Speedup Measurement}
+
+We will now measure the execution time for the same values of $n$ as those used to measure the sequential execution time in Section \ref{sec:colab}, namely: 2048, 4096, 8192, and 16384.
+
+\vspace{5mm}
+
+The compilation of the CUDA code was done on Google Colab using:
+
+\begin{verbatim}
+!nvcc -O3 -arch=sm_75 codeCUDA.cu -o codeCUDA
+\end{verbatim}
+
+\begin{table}[h]
+\centering
+\begin{tabular}{|>{\centering\arraybackslash}m{1.5cm}|>{\centering\arraybackslash}m{4cm}|>{\centering\arraybackslash}m{4cm}|>{\centering\arraybackslash}m{4cm}|>{\centering\arraybackslash}m{2cm}|}
+\hline
+\textbf{n} & \textbf{Total CUDA execution time (ms)} & \textbf{Parallelized region execution time (ms)} & \textbf{Total sequential execution time (ms)} & \textbf{Speedup} \\
+\hline
+2048  & 1253.7 & 224.7 & 5687.3 & 4.54 \\
+4096  & 2559.6 & 1590.2 & 45918.1 & 17.93 \\
+8192  & 13617.3 & 11936.3 & 409104.4 & 30.04 \\
+16384  & 121712.7 & 116796.4 & 3229828.0 & 26.5 \\
+\hline
+\end{tabular}
+\caption{CUDA execution time depending and speedup}
+\label{tab:sequential_times}
+\end{table}
+
+This speedup is satisfactory, and becomes even more significant for larger values of $n$.
+
+\vspace{3mm}
+
+For $n = 2048$ and $n = 4096$, the two graphs (shown on the same scale) illustrate the time gain:
+
+\begin{minipage}{.5\textwidth}
+    \includegraphics[height=6cm]{graphcolab.png}
+\end{minipage}%
+
+\vspace{5mm}
+
+The value for $n = 16384$ is not included, as the difference is so large that the results for the smaller sizes are no longer visible.
+
+\vspace{3mm}
+
+
+However, the following figure shows the evolution of the speedup as a function of $n$:
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+    width=0.8\textwidth,
+    height=7cm,
+    xlabel={Matrix size $n$},
+    ylabel={Speedup},
+    xtick={2048,4096,8192,16384},
+    ytick={0,10,20,30,40,50,60},
+    ymin=0,
+    grid=both,
+    legend pos=north west
+]
+
+\addplot[
+    mark=square,
+    thick,
+    color=blue
+] coordinates {
+    (2048,4.54)
+    (4096,17.93)
+    (8192,30.04)
+    (16384,26.5)
+};
+\legend{CUDA speedup}
+\end{axis}
+\end{tikzpicture}
+\caption{Speedup of CUDA implementation as a function of matrix size $n$}
+\label{fig:cuda_speedup}
+\end{figure}
+
+One cannot help but wonder whether further improvements are possible.
+
+\vspace{1cm}
+
+This current 'naive' implementation follows the same logic to compute the matrix product as one would do by hand.
+
+\vspace{5mm}
+
+For example, if a thread is responsible for computing the element $C_{6,7}$ of matrix C, it proceeds as follows:
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=\linewidth]{matrixmult1.png}
+    \caption{Computation of $C_{6,7}$}
+    \label{fig:matrixmult1}
+\end{figure}
+
+In other words, for these 8x8 matrices, the computation performed by the thread assigned to $C_{6,7}$ is:
+
+\[
+c_{6,7} = a_{6,1} \times b_{1,7} + a_{6,2} \times b_{2,7} + \dots + a_{6,8} \times b_{8,7}
+\]
+
+\vspace{3mm}
+
+So far, so good. However, consider now the work done by the thread computing $C_{6,8}$:
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=\linewidth]{matrixmult2.png}
+    \caption{Computation of $C_{6,8}$}
+    \label{fig:matrixmult2}
+\end{figure}
+
+That is:
+
+\[
+c_{6,8} = a_{6,1} \times b_{1,8} + a_{6,2} \times b_{2,8} + \dots + a_{6,8} \times b_{8,8}
+\]
+
+We notice that all values from matrix A are exactly the same as for the computation of $C_{6,7}$. This means that these two different threads each fetch the same values from global memory independently, while they could have been shared!
+
+\vspace{5mm}
+
+The same observation applies for $C_{7,6}$, where all values from matrix B are redundantly fetched.
+
+\vspace{5mm}
+
+A common solution to this type of problem is to have each thread compute multiple elements of C at once, reusing the values already loaded for the computation of additional elements (sometimes up to four entries per thread).
+
+\vspace{3mm}
+
+The scheme then becomes:
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=\linewidth]{matrixmult3.png}
+    \caption{Computation of $C_{4,5}$ \& $C_{5,6}$ by the same thread}
+    \label{fig:matrixmult3}
+\end{figure}
+
+Here, 4 elements from A and 2 elements from B are loaded at once and reused to compute two entries of C.
+
+\vspace{3mm}
+
+These illustration schemes are from the paper \emph{GPU Matrix Multiplication} cited in the bibliography.
+
+\vspace{5mm}
+
+However, I did not manage to implement this idea directly because in this paper, they use single-precision floats.  
+
+\vspace{5mm}
+
+In our case, the matrices contain doubles: implementing this approach would require the use of \texttt{double4} variables, which are much heavier and slower to manipulate than \texttt{float4}. As a result, the execution time with doubles was slower than our previous implementation, despite the reduction in global memory access.
+
+\vspace{5mm}
+
+Nevertheless, I experimented with another program that takes advantage of shared memory to reduce global memory reads, which is feasible for doubles.
+
+\section{A Second CUDA Parallelization}
+
+For this second implementation, we apply tiling.
+
+\vspace{5mm}
+
+In CUDA, tiling consists of dividing the matrices into smaller blocks (tiles) that are loaded into the GPU's shared memory, which is faster than global memory.  
+Each thread block loads a tile of each operand matrix, retrieves the elements it needs, and performs the partial multiplication within the tile of matrix C.
+
+\vspace{3mm}
+
+All threads are then synchronized before writing the results back to global memory, and the next tiles are processed.
+
+\vspace{3mm}
+
+This approach significantly reduces slow global memory accesses, increases data reuse, and improves GPU matrix multiplication performance.
+
+\vspace{3mm}
+
+Each tile has the same dimensions as the thread blocks defined on the host.
+
+\vspace{5mm}
+
+\begin{minipage}{.5\textwidth}
+    \includegraphics[height=10cm]{matrixmult4.png}
+\end{minipage}%
+
+The host-side code does not change, except that the block dimensions must match the tile dimensions.
+
+\vspace{3mm}
+
+We define the tile size using a preprocessor directive and set the block size accordingly:
+
+\vspace{5mm}
+
+\begin{lstlisting}[language=C]
+#define TILE_WIDTH 32
+...
+dim3 threads(TILE_WIDTH, TILE_WIDTH);
+dim3 blocks((n + TILE_WIDTH - 1) / TILE_WIDTH, (n + TILE_WIDTH - 1) / TILE_WIDTH);
+\end{lstlisting}
+
+\vspace{5mm}
+
+We will now explained the CUDA Kernel that changed a lot compared to previous implementation.
+
+\vspace{3mm}
+
+It still has the same parameters:
+
+\vspace{5mm}
+
+\begin{lstlisting}[language=C]
+__global__ void MatrixMult(double* a, double* b, double* c)
+\end{lstlisting}
+
+\vspace{5mm}
+However, we will now use the block IDs to determine which TILE we are processing and the thread IDs to know what cell of the tile we're computing, rather than simply using them to compute $i$ and $j$.
+
+\vspace{3mm}
+
+Thus, \texttt{by} and \texttt{bx} will be used to identify the position of the tile within the matrix, while \texttt{ty} and \texttt{tx} indicate which element of the tile the thread is responsible for:
+
+\vspace{5mm}
+
+\begin{lstlisting}[language=C]
+int by = blockIdx.y;
+int bx = blockIdx.x;
+
+int ty = threadIdx.y;
+int tx = threadIdx.x;
+\end{lstlisting}
+
+\vspace{5mm}
+
+We will still need $i$ and $j$ to update the matrix $C$ in global memory.
+
+\vspace{3mm}
+
+These indices are computed in the same way as before, except that we can now replace \texttt{blockIdx.x}, \texttt{blockIdx.y}, \texttt{threadIdx.x}, and \texttt{threadIdx.y} with \texttt{bx}, \texttt{by}, \texttt{tx}, and \texttt{ty}, since they have been defined above. Moreover, \texttt{TILE\_WIDTH = blockDim.x = blockDim.y}:
+
+\vspace{5mm}
+
+\begin{lstlisting}[language=C]
+int i = by * TILE_WIDTH + ty;
+int j = bx * TILE_WIDTH + tx;
+\end{lstlisting}
+
+\vspace{5mm}
+
+Next, we declare two square matrices of the block dimension, which will store submatrices of $A$ and $B$ in shared memory for faster access:
+
+\vspace{5mm}
+
+\begin{lstlisting}[language=C]
+__shared__ double sh_A[TILE_WIDTH][TILE_WIDTH];
+__shared__ double sh_B[TILE_WIDTH][TILE_WIDTH];
+\end{lstlisting}
+
+\vspace{5mm}
+
+As in the previous implementation, $C$ will only be updated once all partial operations have been completed. We therefore use an accumulator to temporarily store the results for each cell:
+
+\vspace{3mm}
+
+\begin{lstlisting}[language=C]
+double value = 0.0;
+\end{lstlisting}
+
+\vspace{5mm}
+
+The tiles then iterate over the entirety of matrices $A$ and $B$, in a loop that runs \texttt{numTiles} iterations. Here, \texttt{numTiles} corresponds to the number of tiles required to fully traverse $A$ and $B$, which have the same dimensions.
+
+\vspace{3mm}
+
+This is computed in the same way as when determining the number of blocks needed on the host, since the block and tile sizes are the same:
+
+\vspace{5mm}
+
+\begin{lstlisting}[language=C]
+int numTiles = (n + TILE_WIDTH - 1) / TILE_WIDTH;
+\end{lstlisting}
+
+\vspace{5mm}
+
+The loop itself is as follows:
+
+\vspace{3mm}
+
+\begin{lstlisting}[language=C]
+for (int phase = 0; phase < numTiles; phase++)
+{
+    // Load tile of A
+    if (i < n && (phase * TILE_WIDTH + tx) < n)
+        sh_A[ty][tx] = A[i * n + phase * TILE_WIDTH + tx];
+    else
+        sh_A[ty][tx] = 0.0;
+
+    // Load tile of B
+    if ((phase * TILE_WIDTH + ty) < n && j < n)
+        sh_B[ty][tx] = B[(phase * TILE_WIDTH + ty) * n + j];
+    else
+        sh_B[ty][tx] = 0.0;
+
+    __syncthreads();
+
+    // Dot product within the tile
+    for (int k = 0; k < TILE_WIDTH; k++)
+        value += sh_A[ty][k] * sh_B[k][tx];
+
+    __syncthreads();
+}
+\end{lstlisting}
+
+For each tile:
+    \begin{itemize}
+        \item Threads load their portion of A and B into shared memory. Out-of-bound elements are set to 0 to handle non-multiple dimensions.
+        \item \texttt{\_\_syncthreads()} ensures all threads have finished loading before computation.
+        \item Each thread computes a partial dot product for its element of C using the tile.
+        \item Another \texttt{\_\_syncthreads()} guarantees that shared memory can be safely overwritten in the next phase.
+    \end{itemize}
+
+
+Finally, we writes the accumulated value to the corresponding element in global memory:
+
+\vspace{5mm}
+
+\begin{lstlisting}[language=C]
+if (i < n && j < n)
+    C[i * n + j] = value;
+\end{lstlisting}
+
+\vspace{5mm}
+
+
+The complete code for this second implementation can be found in Appendix \ref{chap:annexeD}.
+\bigskip
+
+This kernel - in theory - should efficiently reuses data in shared memory, reducing global memory traffic, and allows many threads to compute different tiles simultaneously.
+
+\section{Speedup}
+
+Now that we have changed the kernel, we will perform the same measurements as before to determine the new speedup.
+
+\vspace{3mm}
+
+Before measuring, however, we must, as previously, choose the block size, and thus the tile size in this case.
+
+As before, we aim for a TILE size containing a number of threads that is a multiple of 32.
+
+Once again, we consider the options 8x8, 16x16, and 32x32.
+
+\vspace{3mm}
+
+For this purpose, I tested the three possibilities for $n = 16384$, and here are the results:
+\begin{itemize}
+    \item 8x8: 50201.9 ms
+    \item 16x16: 42996.8 ms
+    \item 32x32: 44177.5 ms
+\end{itemize}
+
+This time, it is no longer 8x8 but 16x16 and 32x32 that are the fastest. Indeed, this new implementation aims to take advantage of shared memory. With 16x16 or 32x32, the TILES are larger than with 8x8, resulting in fewer iterations of the loop over \texttt{NumTiles} and therefore fewer accesses to global memory compared to 8x8 TILES. The 16x16 TILES are slightly faster than the 32x32 ones, so we will measure the results using \texttt{TILE\_WIDTH=16}, even though the time difference between the two configurations is relatively small.
+
+\vspace{5mm}
+
+The following table summarizes the execution times and speedups. Tests were therefore performed with \texttt{TILE\_WIDTH = 16}, which provides the best results.
+
+\vspace{5mm}
+
+The compilation of this second CUDA code was done on Google Colab using:
+
+\begin{verbatim}
+!nvcc -O3 -arch=sm_75 codeCUDA3.cu -o codeCUDA3
+\end{verbatim}
+
+
+\begin{table}[H]
+\centering
+\resizebox{\textwidth}{!}{
+\begin{tabular}{|>{\centering\arraybackslash}m{1cm}|>{\centering\arraybackslash}m{4cm}|>{\centering\arraybackslash}m{4cm}|>{\centering\arraybackslash}m{4cm}|>{\centering\arraybackslash}m{1.5cm}|>{\centering\arraybackslash}m{1.5cm}|}
+\hline
+\textbf{n} & \textbf{Total Naive CUDA Execution Time (ms)} & \textbf{Total New CUDA Execution Time (ms)} & \textbf{Total Sequential Execution Time (ms)} & \textbf{Naive Speedup} & \textbf{New Speedup} \\
+\hline
+2048  & 1253.7   & 1005.2   & 5687.3   & 4.54  & 5.67 \\
+4096  & 2559.6 & 1814.8   & 45918.1  & 17.93 & 25.30 \\
+8192  & 13617.3  & 6838.4   & 409104.4 & 30.04  & 59.8 \\
+16384 & 121712.7 & 42996.8  & 3229828.0 & 26.5  & 75.12 \\
+\hline
+\end{tabular}}
+\caption{CUDA execution times and speedups}
+\label{tab:cuda_speedup}
+\end{table}
+
+
+The speedup increase is low at first but the more n grows, the more interesting this new implementation is, with a speedup of 75 for $n = 16384$ compared to 27 previously.
+
+\vspace{3mm}
+
+Figure \ref{fig:execution_times} shows the execution times as a function of matrix size $n$ for the sequential implementation and both CUDA kernels.
+
+\vspace{3mm}
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+    width=0.9\textwidth,
+    height=0.6\textwidth,
+    xlabel={Matrix Size $n$},
+    ylabel={Execution Time (ms)},
+    xmode=log,
+    ymode=log,
+    log basis x=2,
+    log basis y=10,
+    grid=both,
+    legend pos=north west,
+    xtick={2048,4096,8192,16384},
+    ytick scale label code/.code={},
+    tick label style={font=\small}
+]
+
+% Sequential
+\addplot[color=blue,mark=square*, thick] coordinates {
+    (2048,5687.3)
+    (4096,45918.1)
+    (8192,409104.4)
+    (16384,3229828.0)
+};
+\addlegendentry{Sequential}
+
+% Naive CUDA
+\addplot[color=red,mark=triangle*, thick] coordinates {
+    (2048,1253.7)
+    (4096,2559.6)
+    (8192,13617.3)
+    (16384,121712.7)
+};
+\addlegendentry{Naive CUDA}
+
+% New CUDA
+\addplot[color=green,mark=o, thick] coordinates {
+    (2048,1005.2)
+    (4096,1814.8)
+    (8192,6838.4)
+    (16384,42996.8)
+};
+\addlegendentry{New CUDA}
+
+\end{axis}
+\end{tikzpicture}
+\caption{Execution times versus matrix size $n$ for sequential and CUDA implementations}
+\label{fig:execution_times}
+\end{figure}
+
+Furthermore, the code analysis performed with \texttt{nvprof} shows that approximately 90\% of the GPU activity corresponds to matrix computations executed by the kernel, while the remaining 10\% is due to data transfers.
+
+\vspace{5mm}
+
+\begin{minipage}{.5\textwidth}
+    \includegraphics[height=6cm]{nvprof.png}
+\end{minipage}%
+
+\vspace{5mm}
+
+Can we do better or are we reaching a performance plateau, beyond which further optimizations bring only negligible gains?
+
+\vspace{5mm}
+
+My hypothesis is that the FP64 units starts to saturate, and therefore the execution time cannot be significantly improved, as these units would already be operating at their maximum capacity.
+
+\vspace{5mm}
+
+In order to analyze the performance of our CUDA implementation of matrix multiplication, we used the following command:
+
+\begin{verbatim}
+ncu --metrics sm__warps_active.avg.pct_of_peak_sustained_active ./codeCUDA3
+\end{verbatim}
+
+The obtained result is:
+
+\begin{verbatim}
+sm__warps_active.avg.pct_of_peak_sustained_active = 99.98 %
+\end{verbatim}
+
+\vspace{5mm}
+
+The occupancy is therefore almost 100\%.
+This means that the streaming multiprocessors (SMs) are continuously supplied with active warps.
+
+In other words, the GPU is not limited by the number of active threads, shared memory usage, or register pressure.
+
+\vspace{5mm}
+
+To determine whether the program is memory-bound or compute-bound, we measured the number of double-precision (FP64) instructions using the following command:
+
+\begin{verbatim}
+ncu --metrics sm__sass_thread_inst_executed_op_dfma_pred_on.sum ./codeCUDA3
+\end{verbatim}
+
+
+The result obtained is:
+
+\begin{verbatim}
+sm__sass_thread_inst_executed_op_dfma_pred_on.sum = 549,755,813,888
+\end{verbatim}
+
+This value corresponds exactly to:
+
+\[
+8192^3 = 549\,755\,813\,888
+\]
+
+which is consistent with a naive matrix multiplication of size
+$8192 \times 8192$.
+
+\vspace{1cm}
+
+Each DFMA (Double Fused Multiply-Add) instruction corresponds to:
+\[
+a = b \times c + d
+\]
+
+i.e., 2 FLOPs (one multiplication and one addition).
+
+\vspace{5mm}
+
+The total number of executed FLOPs is therefore:
+
+\[
+2 \times 549\,755\,813\,888 \approx 1.10 \times 10^{12} \text{ FLOPs}
+\]
+
+\vspace{5mm}
+
+The measured time in the critical region is:
+
+\begin{verbatim}
+Time spent in hotspot region : 4777.3ms
+\end{verbatim}
+
+(cf. nvprof screenshot above)
+
+So about 4.78s
+
+\vspace{5mm}
+
+The effective throughput is therefore:
+
+\[
+\frac{1.10 \times 10^{12}}{4.78}
+\approx 2.3 \times 10^{11} \text{ FLOPS}
+\]
+
+\vspace{1cm}
+
+which corresponds to approximately:
+
+\[
+\boxed{230 \text{ GFLOPS in FP64}}
+\]
+
+According to a product page for the Tesla T4 GPU (\href{https://www.topmarket.co.il/en/nvidia-tesla-t4-graphics-card-16gb-gddr6/}{https://www.topmarket.co.il/en/nvidia-tesla-t4-graphics-card-16gb-gddr6/}), the maximum achievable performance in FP64 precision is 254.4 GFLOPS.
+
+\vspace{5mm}
+
+With 230 GFLOPS, we are very close to this limit: even with further code optimizations, performance would be constrained by the maximum capacity of the FP64 units.
+
+\vspace{3mm}
+
+We are therefore operating in a compute-bound regime in double precision: the limiting factor is not memory bandwidth, but the FP64 arithmetic throughput of the GPU.
+
+\vspace{3mm}
+
+This product page also indicates that the ratio between FP32 and FP64 units is 32:1. Consequently, if the matrix contained single-precision floating-point values, the computation could theoretically be up to 32 times faster.
+
+\vspace{3mm}
+
+Therefore, it is not possible to make a much faster implementation as we're pushing the performance of this T4 NVIDIA GPU to its maximum on double precision.
+
+\chapter*{Conclusion}
+\addcontentsline{toc}{chapter}{Conclusion}
+
+In this report, we have successfully parallelized the matrix multiplication code using both OpenMP and CUDA, achieving a significant reduction in execution time in both cases.
+\vspace{5mm}
+
+However, a direct comparison between the two approaches is not entirely meaningful, as the execution environments are inherently different. With CUDA, we reached a speedup of around 75 for n=16384, but the sequential reference time was considerably slower than the one used for OpenMP. Nevertheless, CUDA outperforms OpenMP despite this disadvantage.
+
+\vspace{5mm}
+
+Another important observation is the impact of using double-precision data. In both implementations, the use of doubles posed a performance limitation. On the CPU, the increased memory footprint reduces cache efficiency, while on the GPU, the number of units capable of efficiently handling doubles is lower than for floats, limiting parallel throughput. This highlights the importance of considering the data type and hardware characteristics when designing high-performance scientific computations.
+
+\vspace{5mm}
+
+These experiments also highlighted how important it is to optimize (vectorize) the sequential code as much as possible before parallelizing, since the time gain from a well-optimized sequential implementation can sometimes be more significant than parallelizing poorly written code.
+
+\vspace{5mm}
+
+Finally, both OpenMP and CUDA offer valuable strategies for accelerating matrix computations; however, in this case of matrix operations, CUDA appears to be the most efficient.
+
+\thispagestyle{empty}
+\mbox{}
+\newpage
+
+\begin{thebibliography}{9}        
+        \bibitem{hpc}
+         \textbf{[Course materials | 2026]} \textit{Daniele d'Agostino | Università degli Studi di Genova}
+         \\ 
+         \url{https://2025.aulaweb.unige.it/course/view.php?id=1118}
+         \vspace{5mm}
+
+         \bibitem{uniflorida}
+         \textbf{[Chapter 1: GPU Matrix Multiplication]} \textit{Junjie Li, Sanjay Ranka, Sartaj Sahni | University of Florida}
+         \\ \url{https://cise.ufl.edu/~sahni/papers/gpuMatrixMultiply.pdf}
+        \par
+        \vspace{5mm}
+         
+        
+
+        \bibitem{mamult}
+         \textbf{[Matrix Multiplication with CUDA]} \textit{Robert Hochberg | 2012}, 
+         \\ \url{http://svmoore.pbworks.com/w/file/fetch/115882564/moduleDocument.pdf}
+         \vspace{5mm}
+
+    
+         
+\end{thebibliography}
+
+
+\appendix
+\chapter{Sequential code}
+\label{chap:annexeA}
+
+\begin{lstlisting}[language=C]
+#define n 4096
+#include <stdio.h>
+#include <stdlib.h>
+#include <math.h>
+
+int main(int argc,char **argv) {
+  int i, j, k;
+  double ( *a )[n] = malloc(sizeof(double[n][n]));
+  double ( *b )[n] = malloc(sizeof(double[n][n]));
+  double ( *c )[n] = malloc(sizeof(double[n][n]));
+
+  for (i=0; i<n; i++)
+     for (j=0; j<n; j++) {
+        a[i][j] = 2.0;
+        b[i][j] = 3.0;
+        c[i][j] = 0.0;
+     }
+
+  for (i=0; i<n; ++i)
+     for (k=0; k<n; k++)
+        for (j=0; j<n; ++j)
+           c[i][j] += a[i][k]*b[k][j];
+
+  FILE *f = fopen("mat-res.txt", "w");
+  if (!f) {
+     perror("fopen");
+      return 1;
+  }
+
+  fprintf(f, "%d\n\n", n);  
+  for (int i = 0; i < 1000; i++) {
+     for (int j = 0; j < 1000; j++) {
+        fprintf(f, "%.0f ", c[i][j]);
+     }
+     fprintf(f, "\n");
+  }
+  fclose(f);
+
+  free(a);
+  free(b);
+  free(c);
+  return 0;
+}
+\end{lstlisting}
+
+\chapter{Sequential code with time measurement}
+\label{chap:annexeAbis}
+
+\begin{lstlisting}[language=C]
+#define n 2048
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <math.h>
+#include <sys/time.h>
+
+float time_diff(struct timeval *start, struct timeval *end) {
+    return (end->tv_sec - start->tv_sec) + 1e-6 * (end->tv_usec - start->tv_usec);
+}
+
+int main(int argc,char **argv) {
+    int i, j, k;
+    struct timeval start, stop, start1, start2, start3, stop1, stop2, stop3;
+
+    gettimeofday(&start, NULL);
+
+    double ( *a )[n] = (double (*)[n])malloc(sizeof(double[n][n]));
+    double ( *b )[n] = (double (*)[n])malloc(sizeof(double[n][n]));
+    double ( *c )[n] = (double (*)[n])malloc(sizeof(double[n][n]));
+
+    gettimeofday(&start1, NULL);
+    for (i=0; i<n; i++)
+     for (j=0; j<n; j++) {
+        a[i][j] = 2.0;
+        b[i][j] = 3.0;
+        c[i][j] = 0.0;
+     }
+
+    gettimeofday(&stop1, NULL);
+
+    printf("Time spent in 1st loop : %0.8f ms\\n", time_diff(&start1, &stop1)*1000);
+
+    gettimeofday(&start2, NULL);
+    for (i=0; i<n; ++i)
+        for (k=0; k<n; k++)
+            for (j=0; j<n; ++j)
+                c[i][j] += a[i][k]*b[k][j];
+
+    gettimeofday(&stop2, NULL);
+
+    printf("Time spent in 2nd loop : %0.8f ms\\n", time_diff(&start2, &stop2)*1000);
+
+
+    FILE *f = fopen("mat-res.txt", "w");
+    if (!f) {
+     perror("fopen");
+      return 1;
+    }
+    gettimeofday(&start3, NULL);
+    fprintf(f, "%d\\n\\n", n);
+    for (int i = 0; i < 1000; i++) {
+        for (int j = 0; j < 1000; j++) {
+            fprintf(f, "%.0f ", c[i][j]);
+        }
+        fprintf(f, "\\n");
+    }
+    gettimeofday(&stop3, NULL);
+
+    printf("Time spent in 3rd loop : %0.8f ms\\n", time_diff(&start3, &stop3)*1000);
+
+
+    gettimeofday(&stop, NULL);
+
+    printf("Time spent in total : %0.8f ms\\n", time_diff(&start, &stop)*1000);
+
+    fclose(f);
+
+    free(a);
+    free(b);
+    free(c);
+    return 0;
+}
+
+\end{lstlisting}
+
+\chapter{OpenMP code}
+\label{chap:annexeB}
+
+
+
+\begin{lstlisting}[language=C]
+#define n 5000
+#include <stdio.h>
+#include <stdlib.h>
+#include <math.h>
+#include <omp.h>
+
+int main(int argc,char **argv) {
+  int i, j, k;
+  double time1 = omp_get_wtime();
+
+  double ( *a )[n] = malloc(sizeof(double[n][n]));
+  double ( *b )[n] = malloc(sizeof(double[n][n]));
+  double ( *c )[n] = malloc(sizeof(double[n][n]));
+
+  #pragma omp parallel for private(i,j) schedule(static) shared(a,b,c)
+  for (i=0; i<n; i++)
+     for (j=0; j<n; j++) {
+        a[i][j] = 2.0;
+        b[i][j] = 3.0;
+        c[i][j] = 0.0;
+     }
+     
+  #pragma omp parallel for private(i,j,k) schedule(static) shared(a,b,c)
+  for (i=0; i<n; ++i)
+     for (k=0; k<n; k++)
+        for (j=0; j<n; ++j)
+           c[i][j] += a[i][k]*b[k][j];
+
+
+
+  FILE *f = fopen("mat-res.txt", "w");
+  if (!f) {
+     perror("fopen");
+      return 1;
+  }
+
+  fprintf(f, "%d\n\n", n);  
+  for (int i = 0; i < 1000; i++) {
+     for (int j = 0; j < 1000; j++) {
+        fprintf(f, "%.0f ", c[i][j]);
+     }
+     fprintf(f, "\n");
+  }
+
+  double time2 = omp_get_wtime() - time1;
+  printf("Elapsed time (s) = %.2lf \n", time2);
+
+  fclose(f);
+
+  free(a);
+  free(b);
+  free(c);
+  return 0;
+}
+\end{lstlisting}
+
+\chapter{'Naive' CUDA code}
+\label{chap:annexeC}
+
+
+\begin{lstlisting}[language=C]
+#define n 4096
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <math.h>
+#include <sys/time.h>
+
+float time_diff(struct timeval *start, struct timeval *end) {
+    return (end->tv_sec - start->tv_sec) + 1e-6 * (end->tv_usec - start->tv_usec);
+}
+
+__global__ void MatrixMult(double* a, double* b, double* c)
+{
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    int j = blockIdx.y * blockDim.y + threadIdx.y;
+
+    if (i < n && j < n) {
+        double sum = 0.0;
+        for (int k = 0; k < n; k++) {
+            sum += a[i*n + k] * b[k*n + j];
+        }
+        c[i*n + j] = sum;
+    }
+}
+
+int main(int argc,char **argv) {
+    int i, j;
+    struct timeval start, stop, startregion, stopregion;
+    dim3 threads(8, 8);
+    dim3 blocks((n + threads.x - 1) / threads.x,
+                (n     + threads.y - 1) / threads.y);
+
+    gettimeofday(&start, NULL);
+
+    double ( *a )[n] = (double (*)[n])malloc(sizeof(double[n][n]));
+    double ( *b )[n] = (double (*)[n])malloc(sizeof(double[n][n]));
+    double ( *c )[n] = (double (*)[n])malloc(sizeof(double[n][n]));
+
+    double *dev_a, *dev_b, *dev_c;
+
+    cudaMalloc((void**)&dev_a, n * n * sizeof(double));
+    cudaMalloc((void**)&dev_b, n * n * sizeof(double));
+    cudaMalloc((void**)&dev_c, n * n * sizeof(double));
+
+    for (i=0; i<n; i++)
+     for (j=0; j<n; j++) {
+        a[i][j] = 2.0;
+        b[i][j] = 3.0;
+        c[i][j] = 1.0;
+     }
+    cudaMemcpy(dev_a, a, n*n*sizeof(double), cudaMemcpyHostToDevice);
+    cudaMemcpy(dev_b, b, n*n*sizeof(double), cudaMemcpyHostToDevice);
+
+
+    gettimeofday(&startregion, NULL);
+
+    MatrixMult<<<blocks, threads>>>(dev_a, dev_b, dev_c);
+
+    cudaMemcpy(c, dev_c, n*n*sizeof(double), cudaMemcpyDeviceToHost);
+
+    gettimeofday(&stopregion, NULL);
+    printf("Time spent in hotspot region : %0.8f ms\\n", time_diff(&startregion, &stopregion)*1000);
+
+
+    FILE *f = fopen("mat-res-cuda.txt", "w");
+    if (!f) {
+     perror("fopen");
+      return 1;
+    }
+    fprintf(f, "%d\\n\\n", n);
+    for (int i = 0; i < 1000; i++) {
+        for (int j = 0; j < 1000; j++) {
+            fprintf(f, "%.0f ", c[i][j]);
+        }
+        fprintf(f, "\\n");
+    }
+
+
+
+    gettimeofday(&stop, NULL);
+    printf("Time spent in total : %0.8f ms\\n", time_diff(&start, &stop)*1000);
+
+    fclose(f);
+
+    free(a);
+    free(b);
+    free(c);
+    cudaFree(dev_a);
+    cudaFree(dev_b);
+    cudaFree(dev_c);
+    return 0;
+}\end{lstlisting}
+
+\chapter{Second CUDA code}
+\label{chap:annexeD}
+
+
+\begin{lstlisting}[language=C]
+#define n 8192
+#define TILE_WIDTH 16
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <math.h>
+#include <sys/time.h>
+
+float time_diff(struct timeval *start, struct timeval *end) {
+    return (end->tv_sec - start->tv_sec) + 1e-6 * (end->tv_usec - start->tv_usec);
+}
+
+__global__ void MatrixMult(double* A, double* B, double* C)
+{
+    // Block indexes
+    int by = blockIdx.y;
+    int bx = blockIdx.x;
+
+    // Thread indexes inside the block
+    int ty = threadIdx.y;
+    int tx = threadIdx.x;
+
+    // Indexes of current cell of C
+    int i = by * TILE_WIDTH + ty;
+    int j = bx * TILE_WIDTH + tx;
+
+    __shared__ double sh_A[TILE_WIDTH][TILE_WIDTH];
+    __shared__ double sh_B[TILE_WIDTH][TILE_WIDTH];
+
+    double value = 0.0;
+
+    int numTiles = (n + TILE_WIDTH - 1) / TILE_WIDTH;
+
+    for (int phase = 0; phase < numTiles; phase++)
+    {
+        if (i < n && (phase * TILE_WIDTH + tx) < n)
+            sh_A[ty][tx] = A[i * n + phase * TILE_WIDTH + tx];
+        else
+            sh_A[ty][tx] = 0.0;
+
+        if ((phase * TILE_WIDTH + ty) < n && j < n)
+            sh_B[ty][tx] = B[(phase * TILE_WIDTH + ty) * n + j];
+        else
+            sh_B[ty][tx] = 0.0;
+
+        __syncthreads();
+
+        // Produit scalaire
+        for (int k = 0; k < TILE_WIDTH; k++)
+            value += sh_A[ty][k] * sh_B[k][tx];
+
+        __syncthreads();
+    }
+
+    if (i < n && j < n)
+        C[i * n + j] = value;
+}
+
+
+
+
+int main(int argc,char **argv) {
+    int i, j;
+    struct timeval start, stop, startregion, stopregion;
+    dim3 threads(TILE_WIDTH, TILE_WIDTH);
+    dim3 blocks((n + TILE_WIDTH - 1) / TILE_WIDTH,
+            (n + TILE_WIDTH - 1) / TILE_WIDTH);
+
+
+    gettimeofday(&start, NULL);
+
+    double ( *a )[n] = (double (*)[n])malloc(sizeof(double[n][n]));
+    double ( *b )[n] = (double (*)[n])malloc(sizeof(double[n][n]));
+    double ( *c )[n] = (double (*)[n])malloc(sizeof(double[n][n]));
+
+    double *dev_a, *dev_b, *dev_c;
+
+    cudaMalloc((void**)&dev_a, n * n * sizeof(double));
+    cudaMalloc((void**)&dev_b, n * n * sizeof(double));
+    cudaMalloc((void**)&dev_c, n * n * sizeof(double));
+
+    for (i=0; i<n; i++)
+     for (j=0; j<n; j++) {
+        a[i][j] = 2.0;
+        b[i][j] = 3.0;
+        c[i][j] = 1.0;
+     }
+    cudaMemcpy(dev_a, a, n*n*sizeof(double), cudaMemcpyHostToDevice);
+    cudaMemcpy(dev_b, b, n*n*sizeof(double), cudaMemcpyHostToDevice);
+    cudaMemcpy(dev_c, c, n*n*sizeof(double), cudaMemcpyHostToDevice);
+
+
+    gettimeofday(&startregion, NULL);
+
+    MatrixMult<<<blocks, threads>>>(dev_a, dev_b, dev_c);
+
+    cudaMemcpy(c, dev_c, n*n*sizeof(double), cudaMemcpyDeviceToHost);
+
+    gettimeofday(&stopregion, NULL);
+    printf("Time spent in hotspot region : %0.8f ms\\n", time_diff(&startregion, &stopregion)*1000);
+
+
+    FILE *f = fopen("mat-res-cuda.txt", "w");
+    if (!f) {
+     perror("fopen");
+      return 1;
+    }
+    fprintf(f, "%d\\n\\n", n);
+    for (int i = 0; i < 1000; i++) {
+        for (int j = 0; j < 1000; j++) {
+            fprintf(f, "%.0f ", c[i][j]);
+        }
+        fprintf(f, "\\n");
+    }
+
+
+
+    gettimeofday(&stop, NULL);
+    printf("Time spent in total : %0.8f ms\\n", time_diff(&start, &stop)*1000);
+
+    fclose(f);
+
+    free(a);
+    free(b);
+    free(c);
+    cudaFree(dev_a);
+    cudaFree(dev_b);
+    cudaFree(dev_c);
+    return 0;
+}
+\end{lstlisting}
+
+The Google Colaboratory notebook containing all the CUDA codes is available at the following link:
+\href{https://drive.google.com/file/d/1A0_164cChIZEesNurKpwl6yfPDdpWWAH/view?usp=sharing}{https://drive.google.com/file/d/1A0\_164cChIZEesNurKpwl6yfPDdpWWAH/view}
+\end{document}
